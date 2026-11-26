@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 (2026-11-26)
 
 - `createFailoverProvider(network, servers, { chain })`: a `ChainCheck` replaces the chain check of the network's registry entry for that provider, and `chain: false` skips it. It is meant for test chains, such as a local regtest served under chipnet's name, which can never reach chipnet's checkpoint. Without the option nothing changes.
 

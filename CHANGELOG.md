@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `createFailoverProvider(network, servers, { chain })`: a `ChainCheck` replaces the chain check of the network's registry entry for that provider, and `chain: false` skips it. It is meant for test chains, such as a local regtest served under chipnet's name, which can never reach chipnet's checkpoint. Without the option nothing changes.
+
 ## 0.3.2 (2026-10-31)
 
 - Sends compile libauth's P2PKH template directly instead of first running it through `importWalletTemplate`, which is meant for untrusted templates. That keeps libauth's generated template validator, about 78 KB minified, out of app bundles. Transactions are unchanged.

@@ -440,6 +440,46 @@ describe("FailoverTransport chain check", () => {
     }
   });
 
+  test("createFailoverProvider's chain option skips or replaces the network's check", async () => {
+    // a local test chain under chipnet's name: far below chipnet's checkpoint
+    const a = host("a.example", 300);
+    onChain(a, ours);
+    const refused = await createFailoverProvider("testnet", [a.url], fast);
+    const error = await refused.connect().catch((e: unknown) => e);
+    expect((error as ElectrumConnectError).failures[0].reason).toContain(
+      "below the checkpoint",
+    );
+    await refused.disconnect();
+
+    const skipped = await createFailoverProvider("testnet", [a.url], {
+      ...fast,
+      chain: false,
+    });
+    try {
+      await skipped.connect();
+    } finally {
+      await skipped.disconnect();
+    }
+
+    const b = host("b.example", 300);
+    const c = host("c.example", 300);
+    onChain(b, theirs);
+    onChain(c, ours);
+    const hash = (await getTransactionHash(ours)).toUpperCase();
+    const changes: string[] = [];
+    const replaced = await createFailoverProvider("testnet", [b.url, c.url], {
+      ...fast,
+      chain: { genesisHash: "genesis", checkpoint: { height: 50, hash } },
+      onServerChange: (server) => changes.push(server),
+    });
+    try {
+      await replaced.connect();
+      expect(changes).toEqual([c.url]);
+    } finally {
+      await replaced.disconnect();
+    }
+  });
+
   test("a switch passes over a candidate on another chain", async () => {
     const a = host("a.example");
     const b = host("b.example");

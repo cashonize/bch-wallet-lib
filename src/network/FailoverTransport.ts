@@ -36,11 +36,13 @@ export interface FailoverTransportOptions extends ElectrumTransportOptions {
    * switch to another server counts as back. Not told about the first connect.
    */
   onConnectionChange?: (connected: boolean) => void;
-}
-
-/** The network's chain, which createFailoverProvider passes from the registry; not part of the exported options. */
-export interface FailoverTransportInternalOptions extends FailoverTransportOptions {
-  chain?: ChainCheck;
+  /**
+   * Replaces the chain check of the network's registry entry for this provider, or with `false`
+   * skips it. Meant for a test chain served under a built-in network's name, a local regtest
+   * behind chipnet's addresses; without the check a server on another chain is taken and shown
+   * every address.
+   */
+  chain?: ChainCheck | false;
 }
 
 // electrum-cash's delay before it reconnects a lost connection
@@ -72,7 +74,7 @@ interface Entry {
  */
 export class FailoverTransport implements Transport {
   private readonly servers: ElectrumServer[];
-  private readonly options: FailoverTransportInternalOptions;
+  private readonly options: FailoverTransportOptions;
   private readonly gracePeriod: number;
   private readonly isOnline: () => boolean;
   private current?: Server;
@@ -97,7 +99,7 @@ export class FailoverTransport implements Transport {
 
   constructor(
     servers: ElectrumServer | ElectrumServer[],
-    options: FailoverTransportInternalOptions = {},
+    options: FailoverTransportOptions = {},
   ) {
     const list = Array.isArray(servers) ? servers : [servers];
     if (list.length === 0) {

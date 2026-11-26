@@ -106,15 +106,20 @@ export function registerNetwork(config: NetworkConfig): void {
     }
   }
   let chain = config.chain;
-  // servers report hashes in lowercase hex
-  if (chain) {
-    chain = { genesisHash: chain.genesisHash.toLowerCase() };
-    if (config.chain?.checkpoint) {
-      const { height, hash } = config.chain.checkpoint;
-      chain.checkpoint = { height, hash: hash.toLowerCase() };
-    }
-  }
+  if (chain) chain = lowercaseChain(chain);
   networks.set(config.name, Object.freeze({ ...config, chain }));
+}
+
+/** A copy with its hashes in lowercase hex, as servers report them. */
+export function lowercaseChain(chain: ChainCheck): ChainCheck {
+  const lowercased: ChainCheck = {
+    genesisHash: chain.genesisHash.toLowerCase(),
+  };
+  if (chain.checkpoint) {
+    const { height, hash } = chain.checkpoint;
+    lowercased.checkpoint = { height, hash: hash.toLowerCase() };
+  }
+  return lowercased;
 }
 
 /** Whether a network of that name is built in or registered */

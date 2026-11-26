@@ -10,7 +10,7 @@ import {
   FailoverTransport,
   type FailoverTransportOptions,
 } from "./FailoverTransport.js";
-import { networkConfig } from "./registry.js";
+import { lowercaseChain, networkConfig, type ChainCheck } from "./registry.js";
 
 // The global a network's provider is kept in: the ticker for the built-in networks, as in
 // mainnet-js
@@ -69,14 +69,17 @@ export async function createProvider(
  * A provider over an ordered list of servers that moves to the next one when the server in use is
  * lost, lags or (with `staleTipSeconds`) serves a stale tip; see FailoverTransport. With one server
  * it never contacts another. `onServerChange` tells which server is in use. A server not on the
- * network's chain (its `chain` in the registry) is passed over before it learns any address.
+ * network's chain (its `chain` in the registry) is passed over before it learns any address; the
+ * `chain` option replaces that check for this provider, or with `false` skips it, for test chains.
  */
 export async function createFailoverProvider(
   network: Network,
   servers: string[],
   options?: FailoverTransportOptions,
 ): Promise<ElectrumNetworkProvider> {
-  const { chain } = networkConfig(network);
+  let chain: ChainCheck | false | undefined = networkConfig(network).chain;
+  if (options?.chain === false) chain = false;
+  else if (options?.chain) chain = lowercaseChain(options.chain);
   const transport = new FailoverTransport(servers, { ...options, chain });
   return new ElectrumNetworkProvider(transport, network);
 }

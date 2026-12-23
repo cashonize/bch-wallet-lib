@@ -144,7 +144,7 @@ function readRecord(data: string, cacheId: string) {
       change: place[2] === "true",
     };
   }
-  return { entries, holdsKeys: parsed.walletCache !== undefined };
+  return { entries, oldForm: parsed.entries === undefined };
 }
 
 // Per cache id, the purges running and the purges completed: no HDWalletCache of the id writes
@@ -296,6 +296,7 @@ export async function pruneWalletCaches(
 /**
  * Removes the private keys that older versions stored in the HD wallets' cache records. Opening a
  * wallet does this for its own record; call this when encrypting stored wallets, for the rest.
+ * A browser tab still running an older version can write keys back, so call it at each start.
  */
 export async function removeCachedPrivateKeys(): Promise<void> {
   const storage = getStorage();
@@ -315,7 +316,7 @@ export async function removeCachedPrivateKeys(): Promise<void> {
         await storage.removeItem(key);
         continue;
       }
-      if (record.holdsKeys)
+      if (record.oldForm)
         await storage.setItem(key, writeRecord(record.entries));
     }
   } finally {
@@ -427,7 +428,7 @@ export class HDWalletCache implements WalletCacheI {
       this.indexCache[entry.address] = { index, change };
     }
     // a failed write leaves the keys for the next one, or the next load, to remove
-    if (record.holdsKeys) await this.persist(true).catch(() => {});
+    if (record.oldForm) await this.persist(true).catch(() => {});
   }
 
   public async persist(immediate = false) {

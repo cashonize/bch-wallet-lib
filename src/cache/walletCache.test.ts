@@ -267,6 +267,29 @@ describe("HDWalletCache", () => {
     }
   });
 
+  test("a wallet opens when its old record cannot be rewritten", async () => {
+    const prevIndexedDb = Config.UseIndexedDBCache;
+    Config.UseIndexedDBCache = true;
+    const node = privateNodeAt(ACCOUNT_PATH);
+    const source = new HDWalletCache("wallet-source", node, "bitcoincash");
+    const entry = source.getByPath("0/0");
+    await setStoredItem(
+      "walletCache-wallet-full",
+      stringify({ walletCache: { "wallet-full-0-false": entry } }),
+    );
+    const full = vi
+      .spyOn(IndexedDbCache.prototype, "setItem")
+      .mockRejectedValue(new Error("storage full"));
+    try {
+      const cache = new HDWalletCache("wallet-full", node, "bitcoincash");
+      await cache.init();
+      expect(cache.get(entry.address)?.privateKey).toEqual(entry.privateKey);
+    } finally {
+      full.mockRestore();
+      Config.UseIndexedDBCache = prevIndexedDb;
+    }
+  });
+
   test("removeCachedPrivateKeys strips the records of wallets that are not opened", async () => {
     const prevIndexedDb = Config.UseIndexedDBCache;
     Config.UseIndexedDBCache = true;
@@ -281,6 +304,8 @@ describe("HDWalletCache", () => {
           indexCache: { [entry.address]: { index: 4, change: true } },
         }),
       );
+      // next.14 stored a single-address wallet as a bare entry
+      await setStoredItem("walletCache-wallet-single", stringify(entry));
       await setStoredItem("walletCache-wallet-damaged", '{"privateKey":"11');
       await setStoredItem("another-record", "privateKey");
 
@@ -288,6 +313,9 @@ describe("HDWalletCache", () => {
 
       const record = await getStoredItem("walletCache-wallet-closed");
       expect(record).not.toContain("privateKey");
+      expect(await getStoredItem("walletCache-wallet-single")).not.toContain(
+        "privateKey",
+      );
       expect(await getStoredItem("walletCache-wallet-damaged")).toBeNull();
       expect(await getStoredItem("another-record")).toBe("privateKey");
 

@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-23)
 
 - An HD wallet's `walletCache-…` record no longer holds its private keys. They were a second plaintext copy of what the wallet's database row already leads to, so an app that encrypts its rows would have left them readable. `walletCache.get(address).privateKey` works as before: the key is derived when it is first read. Opening a wallet rewrites its old record without the keys and keeps the rest, so nothing is fetched again. The record's form changes from `{ walletCache, indexCache }` to `{ entries }` on purpose: mainnet-js 3.1.7 and this library up to 0.3.3 read the new one as empty, so after a rollback they discover the wallet's addresses again, and write the keys again.
-- New export `removeCachedPrivateKeys()`: does the same for the records of wallets that are not opened, for an app that turns encryption on.
+- New export `removeCachedPrivateKeys()`: does the same for the records of wallets that are not opened, for an app that turns encryption on. Call it at each start, as a browser tab still on an older version can write keys back, and not while a wallet is being deleted, whose record (without keys) it could bring back. The browser may keep overwritten bytes on disk for a while.
 
 ## 0.3.3 (2026-11-26)
 

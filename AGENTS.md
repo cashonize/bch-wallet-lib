@@ -58,6 +58,8 @@ Run one file: `USE_MOCK_PROVIDER=1 pnpm exec vitest run --config test/vitest.con
 
 Cashonize is a live wallet: its users' browsers hold data written by mainnet-js 3.1.7 (the wallet databases `bitcoincash`/`bchtest` at version 31, the `WalletCache` and electrum caches at version 1, the stored wallet ids, the `walletCache-…` keys and record shapes, the localStorage keys). The library must read all of it as it is, and keep writing it in the same form. No breaking change to database names, store names, versions, key formats, wallet id formats or record shapes. A new record type is allowed only when it is needed, never one that holds key material, and old records are never rewritten into a new form.
 
+One exception: HD cache records lose their private keys. A record in the old form (`{ walletCache, indexCache }`) is rewritten as `{ entries }`, which older versions read as empty and replace, so a rollback still works. The wallet rows, which hold what cannot be derived again, stay frozen.
+
 ## Conventions
 
 - **Errors**: throw exported `Error` subclasses (in `src/wallet/errors.ts`, or next to the transport for network errors) with `name` set, structured fields for what a caller branches on (`asset`, `category`, `utxoId`, `reason`, …) and the underlying error as `cause`. Callers tell errors apart with `instanceof` and fields, never by matching the message. Never throw strings or reject with non-Errors.

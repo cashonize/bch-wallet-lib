@@ -1858,7 +1858,7 @@ export async function saveNamedWallet(
  * deleteNamedWallet - delete a named wallet from the database, and its cache record with it
  *
  * `StorageProvider.deleteWallet` removes only the row; the wallet's cache record (its derived
- * private keys and history, see {@link purgeWalletCache}) is removed here too, before the row,
+ * addresses and history, see {@link purgeWalletCache}) is removed here too, before the row,
  * and a loaded wallet of that id no longer writes it. That holds in this JavaScript process only:
  * a wallet of that id open in another browser tab can write the record back, which
  * `pruneWalletCaches` at a later start removes. No-op for a missing name.

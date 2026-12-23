@@ -1,5 +1,6 @@
 import {
   assertSuccess,
+  binToHex,
   decodeHdPublicKey,
   deriveHdPath,
   deriveHdPrivateNodeFromBip39Mnemonic,
@@ -9,7 +10,12 @@ import {
 
 import { Config } from "../config.js";
 import { IndexedDbCache } from "./IndexedDbCache.js";
-import { HDWalletCache, parse, stringify } from "./walletCache.js";
+import {
+  HDWalletCache,
+  parse,
+  removeCachedPrivateKeys,
+  stringify,
+} from "./walletCache.js";
 
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -166,7 +172,7 @@ describe("HDWalletCache", () => {
     expect(found?.tokenAddress).toBe(entry.tokenAddress);
   });
 
-  test("persists branches 0 and 1 in mainnet-js 3.1.7's form, and other paths in memory only", async () => {
+  test("persists branches 0 and 1 without private keys, and other paths in memory only", async () => {
     const prevIndexedDb = Config.UseIndexedDBCache;
     Config.UseIndexedDBCache = true;
     try {
@@ -188,28 +194,32 @@ describe("HDWalletCache", () => {
       expect(writer.get(bare)?.address).toBe(bare);
       await writer.persist(true);
 
-      const stored = parse(
-        (await getStoredItem("walletCache-wallet-persist"))!,
+      const record = (await getStoredItem("walletCache-wallet-persist"))!;
+      expect(record).not.toContain("privateKey");
+      expect(record).not.toContain(
+        binToHex(writer.getByPath("0/0").privateKey!),
       );
-      expect(Object.keys(stored)).toEqual(["walletCache", "indexCache"]);
-      expect(Object.keys(stored.walletCache)).toEqual([
+      const stored = parse(record);
+      expect(Object.keys(stored)).toEqual(["entries"]);
+      expect(Object.keys(stored.entries)).toEqual([
         "wallet-persist-0-false",
         "wallet-persist-2-true",
       ]);
-      expect(stored.walletCache["wallet-persist-2-true"]).toMatchObject({
+      expect(stored.entries["wallet-persist-2-true"]).toMatchObject({
         address: a1,
         index: 2,
         change: true,
       });
-      expect(stored.indexCache).toEqual({
-        [a0]: { index: 0, change: false },
-        [a1]: { index: 2, change: true },
-      });
-
       const reader = new HDWalletCache("wallet-persist", node, "bitcoincash");
       await reader.init();
       expect(reader.get(a0)?.address).toBe(a0);
       expect(reader.get(a1)?.address).toBe(a1);
+      // the key is derived again, the one of the address's own path
+      for (const address of [a0, a1]) {
+        expect(reader.get(address)!.privateKey).toEqual(
+          writer.get(address)!.privateKey,
+        );
+      }
       expect(reader.get(a7)).toBeUndefined();
       expect(reader.get(bare)).toBeUndefined();
     } finally {
@@ -217,7 +227,7 @@ describe("HDWalletCache", () => {
     }
   });
 
-  test("loads a mainnet-js 3.1.7 record without writing, and writes back only its form", async () => {
+  test("loading a mainnet-js 3.1.7 record rewrites it without private keys, and keeps the rest", async () => {
     const prevIndexedDb = Config.UseIndexedDBCache;
     Config.UseIndexedDBCache = true;
     try {
@@ -244,17 +254,79 @@ describe("HDWalletCache", () => {
 
       const cache = new HDWalletCache(walletId, node, "bitcoincash");
       await cache.init();
-      expect(await getStoredItem(`walletCache-${walletId}`)).toBe(record);
+      const { privateKey, ...kept } = parse(stringify(entry));
+      expect(privateKey).toBeDefined();
+      const stored = parse((await getStoredItem(`walletCache-${walletId}`))!);
+      expect(stored).toEqual({ entries: { [`${walletId}-0-false`]: kept } });
       expect(cache.get(entry.address)?.status).toBe("status");
+      expect(cache.get(entry.address)?.privateKey).toEqual(entry.privateKey);
       expect(cache.getByPath("0/0").status).toBe("status");
       expect(cache.get(nextEntry.address)).toBeUndefined();
+    } finally {
+      Config.UseIndexedDBCache = prevIndexedDb;
+    }
+  });
 
-      await cache.persist(true);
-      const stored = parse((await getStoredItem(`walletCache-${walletId}`))!);
-      expect(stored).toEqual({
-        walletCache: { [`${walletId}-0-false`]: parse(stringify(entry)) },
-        indexCache: { [entry.address]: { index: 0, change: false } },
-      });
+  test("a wallet opens when its old record cannot be rewritten", async () => {
+    const prevIndexedDb = Config.UseIndexedDBCache;
+    Config.UseIndexedDBCache = true;
+    const node = privateNodeAt(ACCOUNT_PATH);
+    const source = new HDWalletCache("wallet-source", node, "bitcoincash");
+    const entry = source.getByPath("0/0");
+    await setStoredItem(
+      "walletCache-wallet-full",
+      stringify({ walletCache: { "wallet-full-0-false": entry } }),
+    );
+    const full = vi
+      .spyOn(IndexedDbCache.prototype, "setItem")
+      .mockRejectedValue(new Error("storage full"));
+    try {
+      const cache = new HDWalletCache("wallet-full", node, "bitcoincash");
+      await cache.init();
+      expect(cache.get(entry.address)?.privateKey).toEqual(entry.privateKey);
+    } finally {
+      full.mockRestore();
+      Config.UseIndexedDBCache = prevIndexedDb;
+    }
+  });
+
+  test("removeCachedPrivateKeys strips the records of wallets that are not opened", async () => {
+    const prevIndexedDb = Config.UseIndexedDBCache;
+    Config.UseIndexedDBCache = true;
+    try {
+      const node = privateNodeAt(ACCOUNT_PATH);
+      const source = new HDWalletCache("wallet-source", node, "bitcoincash");
+      const entry = { ...source.getByPath("1/4"), status: "status" };
+      await setStoredItem(
+        "walletCache-wallet-closed",
+        stringify({
+          walletCache: { "wallet-closed-4-true": entry },
+          indexCache: { [entry.address]: { index: 4, change: true } },
+        }),
+      );
+      // next.14 stored a single-address wallet as a bare entry
+      await setStoredItem("walletCache-wallet-single", stringify(entry));
+      await setStoredItem("walletCache-wallet-damaged", '{"privateKey":"11');
+      await setStoredItem("another-record", "privateKey");
+
+      await removeCachedPrivateKeys();
+
+      const record = await getStoredItem("walletCache-wallet-closed");
+      expect(record).not.toContain("privateKey");
+      expect(await getStoredItem("walletCache-wallet-single")).not.toContain(
+        "privateKey",
+      );
+      expect(await getStoredItem("walletCache-wallet-damaged")).toBeNull();
+      expect(await getStoredItem("another-record")).toBe("privateKey");
+
+      // nothing is left to rewrite
+      await removeCachedPrivateKeys();
+      expect(await getStoredItem("walletCache-wallet-closed")).toBe(record);
+
+      const opened = new HDWalletCache("wallet-closed", node, "bitcoincash");
+      await opened.init();
+      expect(opened.get(entry.address)?.status).toBe("status");
+      expect(opened.get(entry.address)?.privateKey).toEqual(entry.privateKey);
     } finally {
       Config.UseIndexedDBCache = prevIndexedDb;
     }
@@ -316,30 +388,6 @@ describe("HDWalletCache", () => {
     cache.getByIndex(10_000_000, 1).status = "status";
     expect(cache.usedLength(0)).toBe(5);
     expect(cache.usedLength(1)).toBe(2000);
-  });
-
-  test("get() returns only the entry of the address asked for", async () => {
-    const prevIndexedDb = Config.UseIndexedDBCache;
-    Config.UseIndexedDBCache = true;
-    try {
-      const node = privateNodeAt(ACCOUNT_PATH);
-      const walletId = "wallet-bad-index";
-      const other = new HDWalletCache("wallet-other", node, "bitcoincash");
-      const stranger = other.getByPath("0/5").address;
-      await setStoredItem(
-        `walletCache-${walletId}`,
-        stringify({
-          walletCache: {},
-          indexCache: { [stranger]: { index: 0, change: false } },
-        }),
-      );
-
-      const cache = new HDWalletCache(walletId, node, "bitcoincash");
-      await cache.init();
-      expect(cache.get(stranger)).toBeUndefined();
-    } finally {
-      Config.UseIndexedDBCache = prevIndexedDb;
-    }
   });
 });
 

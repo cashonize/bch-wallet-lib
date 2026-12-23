@@ -173,8 +173,7 @@ describe("wallet cache records in indexeddb", () => {
         }
         const hdKey = `walletCache-${cacheIdOf(hd)}`;
         const keptKey = `walletCache-${cacheIdOf(kept)}`;
-        // what is at stake: the records hold the private keys
-        expect(await storage.getItem(hdKey)).toContain("privateKey");
+        expect(await storage.getItem(hdKey)).toContain(hd.getDepositAddress(0));
         // and the single-address wallet keeps none
         expect((await storage.keys()).sort()).toEqual([hdKey, keptKey].sort());
 
@@ -326,7 +325,9 @@ describe("wallet cache records in indexeddb", () => {
         // the same keys imported again are a wallet of their own, which caches as usual
         reopened = await quickWritingWallet(walletId);
         await reopened.walletCache.persist(true);
-        expect(await storage.getItem(key)).toContain("privateKey");
+        expect(await storage.getItem(key)).toContain(
+          reopened.getDepositAddress(0),
+        );
       } finally {
         await running.stop();
         await reopened?.stop();

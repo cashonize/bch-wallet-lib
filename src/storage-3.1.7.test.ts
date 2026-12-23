@@ -223,7 +223,7 @@ describe("data written by mainnet-js 3.1.7", () => {
     Config.DefaultParentDerivationPath = prevConfig.path;
   });
 
-  test("loading every wallet leaves what 3.1.7 wrote as it is", async () => {
+  test("loading every wallet leaves what 3.1.7 wrote as it is, but for the cached private keys", async () => {
     // the cache writes that loading schedules, written now instead of after their debounce
     for (const wallet of wallets.values()) {
       await (wallet.walletCache as WalletCacheI).flush();
@@ -252,7 +252,8 @@ describe("data written by mainnet-js 3.1.7", () => {
     const before = cacheRecords(fixture.indexedDB);
     const after = cacheRecords(now);
     for (const [key, value] of before) {
-      expect(after.get(key), key).toBe(value);
+      expect(value, key).toContain("privateKey");
+      expect(after.get(key), key).not.toContain("privateKey");
     }
     // and no new record: the xpub wallets, which 3.1.7 could not write a record for (its write
     // throws on the missing private keys), keep their cache in memory
@@ -355,7 +356,7 @@ describe("data written by mainnet-js 3.1.7", () => {
     expect(fetched).toEqual([]);
   });
 
-  test("a later write keeps 3.1.7's form and every entry 3.1.7 wrote", async () => {
+  test("a later write keeps every entry 3.1.7 wrote, without its private key", async () => {
     // the tests above derived more addresses, which a write now adds
     for (const wallet of wallets.values())
       await (wallet.walletCache as WalletCacheI).persist(true);
@@ -364,17 +365,18 @@ describe("data written by mainnet-js 3.1.7", () => {
     for (const [key, value] of cacheRecords(fixture.indexedDB)) {
       const before = parse(value);
       const now = parse(after.get(key)!);
-      expect(Object.keys(now), key).toEqual(["walletCache", "indexCache"]);
-      expect(now.walletCache, key).toMatchObject(before.walletCache);
-      expect(now.indexCache, key).toMatchObject(before.indexCache);
-      for (const [entryKey, entry] of Object.entries<any>(now.walletCache)) {
+      // 3.1.7 looks for walletCache and indexCache: without them it starts from an empty cache
+      expect(Object.keys(now), key).toEqual(["entries"]);
+      for (const [entryKey, entry] of Object.entries<any>(before.walletCache)) {
+        const { privateKey, ...kept } = entry;
+        expect(privateKey, key).toBeDefined();
+        expect(now.entries[entryKey], key).toEqual(kept);
+      }
+      for (const [entryKey, entry] of Object.entries<any>(now.entries)) {
         expect(entryKey).toBe(
           `${key.slice(12)}-${entry.index}-${entry.change}`,
         );
-        expect(now.indexCache[entry.address]).toEqual({
-          index: entry.index,
-          change: entry.change,
-        });
+        expect(entry).not.toHaveProperty("privateKey");
       }
     }
   });

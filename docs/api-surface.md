@@ -32,6 +32,7 @@ Entry points (`package.json` `exports`): `@cashonize/bch-wallet-lib` and `@casho
 | `saveNamedWallet(name, walletId, dbName?)` | The import flows: `walletUtils.ts`; refuses a mnemonic id without its derivation path                                                                      |
 | `deleteNamedWallet(name, dbName?)`         | `store.ts` wallet deletion, both databases; `tiedWallets.ts`                                                                                               |
 | `pruneWalletCaches(keepWalletIds)`         | `dbUtils.ts` start-up prune of cache records with no row                                                                                                   |
+| `removeCachedPrivateKeys()`                | Turning on wallet encryption: strips the keys from the cache records of wallets not opened since the keys stopped being stored                             |
 | `BaseWallet.StorageProvider` (static)      | `store.ts` sets `IndexedDBProvider`; every named-wallet helper reads it                                                                                    |
 | `StorageProvider` (type)                   | **No consumer**: what `BaseWallet.StorageProvider` takes, for a storage other than `IndexedDBProvider` (an encrypted one, section 6 of the consumer notes) |
 | `WalletDbEntryI`                           | The rows of `IndexedDBProvider.getWallets()`: `dbUtils.ts`                                                                                                 |

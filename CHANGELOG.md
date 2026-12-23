@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- An HD wallet's `walletCache-…` record no longer holds its private keys. They were a second plaintext copy of what the wallet's database row already leads to, so an app that encrypts its rows would have left them readable. `walletCache.get(address).privateKey` works as before: the key is derived when it is first read. Opening a wallet rewrites its old record without the keys and keeps the rest, so nothing is fetched again. The record's form changes from `{ walletCache, indexCache }` to `{ entries }` on purpose: mainnet-js 3.1.7 and this library up to 0.3.3 read the new one as empty, so after a rollback they discover the wallet's addresses again, and write the keys again.
+- New export `removeCachedPrivateKeys()`: does the same for the records of wallets that are not opened, for an app that turns encryption on.
+
 ## 0.3.3 (2026-11-26)
 
 - `createFailoverProvider(network, servers, { chain })`: a `ChainCheck` replaces the chain check of the network's registry entry for that provider, and `chain: false` skips it. It is meant for test chains, such as a local regtest served under chipnet's name, which can never reach chipnet's checkpoint. Without the option nothing changes.

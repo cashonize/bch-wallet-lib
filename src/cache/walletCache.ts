@@ -49,7 +49,7 @@ export interface WalletCacheEntry {
   privateKey: Uint8Array | undefined;
   publicKey: Uint8Array;
   publicKeyHash: Uint8Array;
-  // An HD entry's place in mainnet-js 3.1.7's stored form: index on branch 0 (false) or 1 (true)
+  // An HD entry's place in the stored record: index on branch 0 (false) or 1 (true)
   index?: number;
   change?: boolean;
   status: string | null;
@@ -101,10 +101,66 @@ function getStorage(): CacheProvider | undefined {
 
 const CACHE_KEY_PREFIX = "walletCache-";
 
+// What a record keeps of an entry: everything but its private key, which the wallet's own database
+// row already leads to. Each field is named, so that a key cannot come along.
+type StoredEntry = Omit<WalletCacheEntry, "privateKey">;
+function storedEntry(entry: StoredEntry): StoredEntry {
+  return {
+    address: entry.address,
+    tokenAddress: entry.tokenAddress,
+    publicKey: entry.publicKey,
+    publicKeyHash: entry.publicKeyHash,
+    index: entry.index,
+    change: entry.change,
+    status: entry.status,
+    utxos: entry.utxos,
+    rawHistory: entry.rawHistory,
+    lastConfirmedHeight: entry.lastConfirmedHeight,
+  };
+}
+
+// A record is `{ entries }`, keyed `${cacheId}-${index}-${change}`. mainnet-js 3.1.7 and this
+// library up to 0.3.3 wrote `{ walletCache, indexCache }`, with the private keys in it. They find
+// neither field here, so after a rollback they derive the addresses again instead of taking
+// entries they would sign with a missing key.
+function writeRecord(entries: Record<string, StoredEntry>): string {
+  const stored: Record<string, StoredEntry> = {};
+  for (const [key, entry] of Object.entries(entries))
+    stored[key] = storedEntry(entry);
+  return stringify({ entries: stored });
+}
+
+// The entries of a record in either form, without their keys. Throws for one that is not JSON.
+function readRecord(data: string, cacheId: string) {
+  const parsed = parse(data);
+  const entries: Record<string, StoredEntry> = {};
+  const prefix = `${cacheId}-`;
+  for (const [key, entry] of Object.entries<StoredEntry>(
+    parsed.entries ?? parsed.walletCache ?? {},
+  )) {
+    // entries in another form (next.14 keyed them by path) are not read, and so not written back
+    const place = /^(\d+)-(true|false)$/.exec(key.slice(prefix.length));
+    if (!key.startsWith(prefix) || !place) continue;
+    entries[key] = {
+      ...storedEntry(entry),
+      index: Number(place[1]),
+      change: place[2] === "true",
+    };
+  }
+  return { entries, holdsKeys: parsed.walletCache !== undefined };
+}
+
 // Per cache id, the purges running and the purges completed: no HDWalletCache of the id writes
 // while one runs, and one made before a purge completed, or while it ran, writes no more
 const purgesRunning = new Map<string, number>();
 const purgesDone = new Map<string, number>();
+
+function purgedSince(cacheId: string, purgesDoneBefore: number): boolean {
+  return (
+    purgesRunning.has(cacheId) ||
+    (purgesDone.get(cacheId) ?? 0) !== purgesDoneBefore
+  );
+}
 
 /// The id an HD wallet's cache record is keyed by: a hash of what the wallet derives its addresses
 /// from (its seed and derivation path, or its extended key) and its network
@@ -159,8 +215,8 @@ export function walletCacheIdFromWalletId(
 }
 
 /**
- * Removes the cache record of an HD wallet (its derived addresses with their private keys, status,
- * utxos and history) from the cache storage that `Config` selects; a single-address wallet has
+ * Removes the cache record of an HD wallet (its derived addresses with their status, utxos and
+ * history) from the cache storage that `Config` selects; a single-address wallet has
  * none. Use it when deleting a wallet, which {@link deleteNamedWallet} does. Once it resolves,
  * wallets of that id made before it resolved, running or stopped, write the record no more: from
  * then on they keep their cache in memory only. If it rejects, the record may still be there, and
@@ -247,6 +303,41 @@ export async function pruneWalletCaches(
   return unreadable;
 }
 
+/**
+ * Rewrites every HD wallet's cache record that still holds private keys, as mainnet-js 3.1.7 and
+ * this library up to 0.3.3 wrote them, without the keys. Opening a wallet does this for its own
+ * record; an app that encrypts its stored wallet ids calls this for the wallets not opened since.
+ * A record that cannot be read is removed: it is only a cache, and may hold keys.
+ *
+ * The browser may keep the overwritten bytes on disk until it compacts its database files.
+ */
+export async function removeCachedPrivateKeys(): Promise<void> {
+  const storage = getStorage();
+  if (!storage) return;
+  await storage.init();
+  try {
+    for (const key of await storage.keys()) {
+      if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
+      const cacheId = key.slice(CACHE_KEY_PREFIX.length);
+      const purgesDoneBefore = purgesDone.get(cacheId) ?? 0;
+      const data = await storage.getItem(key);
+      if (data === null) continue;
+      let record;
+      try {
+        record = readRecord(data, cacheId);
+      } catch {
+        await storage.removeItem(key);
+        continue;
+      }
+      // a wallet deleted meanwhile does not get its record back
+      if (!record.holdsKeys || purgedSince(cacheId, purgesDoneBefore)) continue;
+      await storage.setItem(key, writeRecord(record.entries));
+    }
+  } finally {
+    await storage.close();
+  }
+}
+
 // How far a discovery started from the cache subscribes in its first round, so that a damaged
 // record cannot make it subscribe an unbounded range; a wallet used further is found by discovery
 // extending its window from there.
@@ -304,9 +395,8 @@ export class SingleAddressWalletCache implements WalletCacheI {
   }
 }
 
-// HD cache records keep mainnet-js 3.1.7's form, which Cashonize users' storage holds: entries
-// keyed `${walletId}-${index}-${change}` and an address -> {index, change} map. Only the paths
-// `0/index` and `1/index` have a place in it; others (more branches) are cached in memory only.
+// Only the paths `0/index` and `1/index` have a place in a stored record; others (more branches)
+// are cached in memory only.
 const STORED_PATH = /^([01])\/(\d+)$/;
 
 export class HDWalletCache implements WalletCacheI {
@@ -339,24 +429,20 @@ export class HDWalletCache implements WalletCacheI {
     this._storage = getStorage();
     await this._storage?.init();
     const data = await this._storage?.getItem(CACHE_KEY_PREFIX + this.walletId);
-    if (data) {
-      try {
-        const parsed = parse(data);
-        // entries in another form (next.14 keyed them by path) are not read, and so not written back
-        const prefix = `${this.walletId}-`;
-        for (const [key, entry] of Object.entries<WalletCacheEntry>(
-          parsed.walletCache || {},
-        )) {
-          const place = key.slice(prefix.length);
-          if (key.startsWith(prefix) && /^\d+-(true|false)$/.test(place)) {
-            this.walletCache[key] = entry;
-          }
-        }
-        this.indexCache = parsed.indexCache || {};
-      } catch {
-        // ignore
-      }
+    if (!data) return;
+    let record;
+    try {
+      record = readRecord(data, this.walletId);
+    } catch {
+      return; // the next write replaces it
     }
+    for (const [key, entry] of Object.entries(record.entries)) {
+      const { index, change } = entry as { index: number; change: boolean };
+      this.walletCache[key] = this.withKey(entry, `${change ? 1 : 0}/${index}`);
+      this.indexCache[entry.address] = { index, change };
+    }
+    // a failed write leaves the keys for the next one, or the next load, to remove
+    if (record.holdsKeys) await this.persist(true).catch(() => {});
   }
 
   public async persist(immediate = false) {
@@ -378,17 +464,32 @@ export class HDWalletCache implements WalletCacheI {
   }
 
   private write(): Promise<void> {
-    const stopped =
-      purgesRunning.has(this.walletId) ||
-      (purgesDone.get(this.walletId) ?? 0) !== this.purgesDoneAtStart;
+    const stopped = purgedSince(this.walletId, this.purgesDoneAtStart);
     if (!this._storage || stopped) return Promise.resolve();
     return this._storage.setItem(
       CACHE_KEY_PREFIX + this.walletId,
-      stringify({
-        walletCache: this.walletCache,
-        indexCache: this.indexCache,
-      }),
+      writeRecord(this.walletCache),
     );
+  }
+
+  // The entry with its private key, derived when it is first read: most entries are only ever
+  // looked at, and a stored one has none
+  private withKey(
+    entry: StoredEntry,
+    relativePath: string,
+    derived?: Uint8Array,
+  ): WalletCacheEntry {
+    const hdNode = this.hdNode;
+    let privateKey = derived;
+    return {
+      ...entry,
+      get privateKey() {
+        if (!privateKey && "privateKey" in hdNode) {
+          privateKey = deriveHdPathRelative(hdNode, relativePath).privateKey;
+        }
+        return privateKey;
+      },
+    };
   }
 
   private derive(
@@ -421,11 +522,9 @@ export class HDWalletCache implements WalletCacheI {
       payload: publicKeyHash,
     }).address;
 
-    // in 3.1.7's field order
-    return {
+    const entry: StoredEntry = {
       address,
       tokenAddress,
-      privateKey,
       publicKey,
       publicKeyHash,
       ...place,
@@ -434,6 +533,7 @@ export class HDWalletCache implements WalletCacheI {
       rawHistory: [],
       lastConfirmedHeight: 0,
     };
+    return this.withKey(entry, relativePath, privateKey);
   }
 
   /**

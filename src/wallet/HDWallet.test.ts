@@ -689,6 +689,34 @@ describe("HDWallet", () => {
     Config.UseIndexedDBCache = indexedDbCacheValue;
   });
 
+  it("signs with keys derived again when its cache was stored without them", async () => {
+    const indexedDbCacheValue = Config.UseIndexedDBCache;
+    Config.UseIndexedDBCache = true;
+    let reopened: RegTestHDWallet | undefined;
+    try {
+      const fundingWallet = await RegTestWallet.fromId(
+        "wif:regtest:cNfsPtqN2bMRS7vH5qd8tR8GMvgXyL5BjnGAKgZ8DYEiCrCCQcP6",
+      );
+      const bob = await RegTestWallet.newRandom();
+      const hdWallet = await RegTestHDWallet.newRandom();
+      await fundingWallet.send([
+        { cashaddr: hdWallet.getDepositAddress(0), value: 10000n },
+        { cashaddr: hdWallet.getDepositAddress(3), value: 10000n },
+      ]);
+      await hdWallet["waitForUpdate"]({ indices: { 0: 4 } });
+      await hdWallet.stop();
+
+      reopened = await RegTestHDWallet.fromId(hdWallet.toDbString());
+      expect(await reopened.getBalance()).toBe(20000n);
+      // more than either coin holds, so both addresses sign
+      await reopened.send({ cashaddr: bob.cashaddr, value: 15000n });
+      expect(await bob.getBalance()).toBe(15000n);
+    } finally {
+      await reopened?.stop();
+      Config.UseIndexedDBCache = indexedDbCacheValue;
+    }
+  });
+
   it("WalletCache persistence, status and utxo", async () => {
     const indexedDbCacheValue = Config.UseIndexedDBCache;
     Config.UseIndexedDBCache = true;

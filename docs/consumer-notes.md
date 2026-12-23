@@ -163,7 +163,7 @@ Done in round 2 and moved to section 4: reserved coins out of every spend (`excl
 Round 3 cut these with no Cashonize use. Each may come back when a consumer needs it; the removal commit holds the old source.
 
 - **Encrypted storage** (`EncryptedStorageProvider`, the `encrypted-storage` entry; `1b87512`, source at `git show 1b87512^:src/db/EncryptedStorageProvider.ts`). Cashonize wants wallet encryption over time. Redesign it rather than revert it:
-  - it encrypted only the wallet-id rows, while an HD wallet's `walletCache-…` record holds its derived private keys as well;
+  - it encrypted only the wallet-id rows, while an HD wallet's `walletCache-…` record held its derived private keys as well (it no longer does);
   - encrypted rows change the frozen storage format (AGENTS.md), so adopting it needs an explicit opt-in and a migration story across both databases (`bitcoincash` and `bchtest`);
   - the `StorageProvider` interface has changed since (`getInfo`, `storeName` and `WalletDbEntryI.id` are gone);
   - 600k PBKDF2 iterations in pure JS need a performance check on mobile (Capacitor) before they gate opening a wallet.

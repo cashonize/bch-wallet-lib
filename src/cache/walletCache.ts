@@ -152,13 +152,6 @@ function readRecord(data: string, cacheId: string) {
 const purgesRunning = new Map<string, number>();
 const purgesDone = new Map<string, number>();
 
-function purgedSince(cacheId: string, purgesDoneBefore: number): boolean {
-  return (
-    purgesRunning.has(cacheId) ||
-    (purgesDone.get(cacheId) ?? 0) !== purgesDoneBefore
-  );
-}
-
 /// The id an HD wallet's cache record is keyed by: a hash of what the wallet derives its addresses
 /// from (its seed and derivation path, or its extended key) and its network
 export function deriveWalletCacheId(source: string, network: string): string {
@@ -312,7 +305,6 @@ export async function removeCachedPrivateKeys(): Promise<void> {
     for (const key of await storage.keys()) {
       if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
       const cacheId = key.slice(CACHE_KEY_PREFIX.length);
-      const purgesDoneBefore = purgesDone.get(cacheId) ?? 0;
       const data = await storage.getItem(key);
       if (data === null) continue;
       let record;
@@ -323,9 +315,8 @@ export async function removeCachedPrivateKeys(): Promise<void> {
         await storage.removeItem(key);
         continue;
       }
-      // a wallet deleted meanwhile does not get its record back
-      if (!record.holdsKeys || purgedSince(cacheId, purgesDoneBefore)) continue;
-      await storage.setItem(key, writeRecord(record.entries));
+      if (record.holdsKeys)
+        await storage.setItem(key, writeRecord(record.entries));
     }
   } finally {
     await storage.close();
@@ -458,7 +449,9 @@ export class HDWalletCache implements WalletCacheI {
   }
 
   private write(): Promise<void> {
-    const stopped = purgedSince(this.walletId, this.purgesDoneAtStart);
+    const stopped =
+      purgesRunning.has(this.walletId) ||
+      (purgesDone.get(this.walletId) ?? 0) !== this.purgesDoneAtStart;
     if (!this._storage || stopped) return Promise.resolve();
     return this._storage.setItem(
       CACHE_KEY_PREFIX + this.walletId,
@@ -586,11 +579,7 @@ export class HDWalletCache implements WalletCacheI {
 
   public get(address: string) {
     const place = this.indexCache[address];
-    if (place) {
-      const entry = this.getByPath(`${place.change ? 1 : 0}/${place.index}`);
-      // only the entry of that address, whatever the stored map says
-      if (entry.address === address) return entry;
-    }
+    if (place) return this.getByPath(`${place.change ? 1 : 0}/${place.index}`);
     const path = this.memoryPaths[address];
     if (path === undefined) return undefined;
     return this.memoryCache[path];

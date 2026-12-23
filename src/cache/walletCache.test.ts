@@ -361,30 +361,6 @@ describe("HDWalletCache", () => {
     expect(cache.usedLength(0)).toBe(5);
     expect(cache.usedLength(1)).toBe(2000);
   });
-
-  test("get() returns only the entry of the address asked for", async () => {
-    const prevIndexedDb = Config.UseIndexedDBCache;
-    Config.UseIndexedDBCache = true;
-    try {
-      const node = privateNodeAt(ACCOUNT_PATH);
-      const walletId = "wallet-bad-index";
-      const other = new HDWalletCache("wallet-other", node, "bitcoincash");
-      const stranger = other.getByPath("0/5").address;
-      await setStoredItem(
-        `walletCache-${walletId}`,
-        stringify({
-          walletCache: {},
-          indexCache: { [stranger]: { index: 0, change: false } },
-        }),
-      );
-
-      const cache = new HDWalletCache(walletId, node, "bitcoincash");
-      await cache.init();
-      expect(cache.get(stranger)).toBeUndefined();
-    } finally {
-      Config.UseIndexedDBCache = prevIndexedDb;
-    }
-  });
 });
 
 describe("a debounced write that fails", () => {

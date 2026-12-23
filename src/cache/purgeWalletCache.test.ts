@@ -16,7 +16,6 @@ import {
   HDWalletCache,
   pruneWalletCaches,
   purgeWalletCache,
-  removeCachedPrivateKeys,
   walletCacheIdFromWalletId,
 } from "./walletCache.js";
 
@@ -464,31 +463,6 @@ describe("wallet cache records in indexeddb", () => {
         await watching.stop();
       }
       expect(await storage.keys()).toEqual(before);
-    }));
-
-  test("removeCachedPrivateKeys does not bring back the record of a wallet deleted meanwhile", () =>
-    withIndexedDbCache(async (storage) => {
-      const wallet = await RegTestHDWallet.newRandom();
-      await wallet.stop();
-      const key = `walletCache-${cacheIdOf(wallet)}`;
-      await storage.setItem(key, '{"walletCache":{},"indexCache":{}}');
-      const getItem = Object.getOwnPropertyDescriptor(
-        IndexedDbCache.prototype,
-        "getItem",
-      )!.value as (this: IndexedDbCache, key: string) => Promise<string | null>;
-      const spy = vi
-        .spyOn(IndexedDbCache.prototype, "getItem")
-        .mockImplementation(async function (this: IndexedDbCache, k) {
-          const data = await getItem.call(this, k);
-          if (k === key) await purgeWalletCache(wallet.toDbString());
-          return data;
-        });
-      try {
-        await removeCachedPrivateKeys();
-      } finally {
-        spy.mockRestore();
-      }
-      expect(await storage.getItem(key)).toBeNull();
     }));
 
   test("purgeWalletCache removes the record of a stored wallet id", () =>

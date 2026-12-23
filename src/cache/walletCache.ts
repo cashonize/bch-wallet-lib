@@ -101,8 +101,7 @@ function getStorage(): CacheProvider | undefined {
 
 const CACHE_KEY_PREFIX = "walletCache-";
 
-// What a record keeps of an entry: everything but its private key, which the wallet's own database
-// row already leads to. Each field is named, so that a key cannot come along.
+// Names each field it keeps, so that no private key gets stored
 type StoredEntry = Omit<WalletCacheEntry, "privateKey">;
 function storedEntry(entry: StoredEntry): StoredEntry {
   return {
@@ -119,10 +118,8 @@ function storedEntry(entry: StoredEntry): StoredEntry {
   };
 }
 
-// A record is `{ entries }`, keyed `${cacheId}-${index}-${change}`. mainnet-js 3.1.7 and this
-// library up to 0.3.3 wrote `{ walletCache, indexCache }`, with the private keys in it. They find
-// neither field here, so after a rollback they derive the addresses again instead of taking
-// entries they would sign with a missing key.
+// Not the `{ walletCache, indexCache }` of older versions, which would sign with a missing key if
+// they read these entries after a rollback: they find an empty cache and derive again
 function writeRecord(entries: Record<string, StoredEntry>): string {
   const stored: Record<string, StoredEntry> = {};
   for (const [key, entry] of Object.entries(entries))
@@ -304,12 +301,8 @@ export async function pruneWalletCaches(
 }
 
 /**
- * Rewrites every HD wallet's cache record that still holds private keys, as mainnet-js 3.1.7 and
- * this library up to 0.3.3 wrote them, without the keys. Opening a wallet does this for its own
- * record; an app that encrypts its stored wallet ids calls this for the wallets not opened since.
- * A record that cannot be read is removed: it is only a cache, and may hold keys.
- *
- * The browser may keep the overwritten bytes on disk until it compacts its database files.
+ * Removes the private keys that older versions stored in the HD wallets' cache records. Opening a
+ * wallet does this for its own record; call this when encrypting stored wallets, for the rest.
  */
 export async function removeCachedPrivateKeys(): Promise<void> {
   const storage = getStorage();
@@ -326,6 +319,7 @@ export async function removeCachedPrivateKeys(): Promise<void> {
       try {
         record = readRecord(data, cacheId);
       } catch {
+        // only a cache, and it may hold keys
         await storage.removeItem(key);
         continue;
       }
@@ -472,8 +466,7 @@ export class HDWalletCache implements WalletCacheI {
     );
   }
 
-  // The entry with its private key, derived when it is first read: most entries are only ever
-  // looked at, and a stored one has none
+  // Derives the private key when it is first read, as most entries never sign
   private withKey(
     entry: StoredEntry,
     relativePath: string,
